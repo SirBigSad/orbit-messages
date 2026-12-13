@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="orbit_bg">#0E0F14</color>
+    <color name="orbit_acc">#FF7A1A</color>
+    <color name="orbit_icon_bg">#0E0F14</color>
+</resources>
