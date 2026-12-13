@@ -1,0 +1,99 @@
+# Builds Orbit Messages into an Android app (APK).
+# Every push checks the engine, builds it for Android, builds the APK and posts it under "Releases".
+name: Build app
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: auto
+      # The Google Messages library (mautrix-gmessages, AGPL-3.0), pinned to a tested commit.
+      GM_COMMIT: fa8b5afa597206033e41be01c5643f25f0163cd6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Get the Google Messages library
+        working-directory: engine
+        run: |
+          go get go.mau.fi/mautrix-gmessages@${GM_COMMIT}
+          go get golang.org/x/mobile/bind@latest
+          go mod tidy
+          go version
+      - name: Check the engine
+        working-directory: engine
+        run: go vet ./... && go test ./...
+      - name: Check the screens' scripts
+        if: ${{ hashFiles('src/app.js') != '' }}
+        run: node --check src/app.js && node tests/check.js
+      - uses: actions/setup-java@v4
+        if: ${{ hashFiles('android/build.gradle') != '' }}
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the engine for Android
+        if: ${{ hashFiles('android/build.gradle') != '' }}
+        working-directory: engine
+        run: |
+          set -e
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          echo "NDK: $ANDROID_NDK_HOME"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          gomobile init
+          mkdir -p ../android/app/libs
+          gomobile bind -target=android/arm64,android/arm -androidapi 26 -trimpath -ldflags="-s -w" -o ../android/app/libs/engine.aar .
+          ls -la ../android/app/libs
+      - uses: gradle/actions/setup-gradle@v4
+        if: ${{ hashFiles('android/build.gradle') != '' }}
+        with:
+          gradle-version: '8.9'
+      - name: Put the Android project together
+        if: ${{ hashFiles('android/build.gradle') != '' }}
+        run: |
+          set -e
+          P=android/app/src/main
+          J=$P/java/com/sirbigsad/orbitmessages
+          mkdir -p $J $P/assets/fonts $P/res
+          cp src/index.html src/style.css src/app.js src/palettes.js $P/assets/
+          sed -i "s/__BUILD__/${GITHUB_RUN_NUMBER}/" $P/assets/app.js
+          cp android/java/*.java $J/
+          cp android/AndroidManifest.xml $P/
+          cp -r android/res/. $P/res/
+      - name: Bundle the Inter and Space Grotesk fonts
+        if: ${{ hashFiles('android/build.gradle') != '' }}
+        run: |
+          F=android/app/src/main/assets/fonts
+          curl -fsSL --retry 3 -o "$F/Inter.ttf" "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz,wght%5D.ttf" \
+            || echo "::warning::Could not download Inter; the app will use the phone's own font"
+          curl -fsSL --retry 3 -o "$F/SpaceGrotesk.ttf" "https://github.com/google/fonts/raw/main/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf" \
+            || echo "::warning::Could not download Space Grotesk; headings will use Inter"
+          curl -fsSL --retry 3 -o "$F/OFL-Inter.txt" "https://github.com/google/fonts/raw/main/ofl/inter/OFL.txt" || true
+          curl -fsSL --retry 3 -o "$F/OFL-SpaceGrotesk.txt" "https://github.com/google/fonts/raw/main/ofl/spacegrotesk/OFL.txt" || true
+      - name: Build the APK
+        if: ${{ hashFiles('android/build.gradle') != '' }}
+        working-directory: android
+        run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Name the APK
+        if: ${{ hashFiles('android/build.gradle') != '' }}
+        run: cp android/app/build/outputs/apk/release/app-release.apk OrbitMessages.apk
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('android/build.gradle') != '' }}
+        with:
+          name: OrbitMessages-apk
+          path: OrbitMessages.apk
+      - name: Post it under Releases
+        if: ${{ hashFiles('android/build.gradle') != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Orbit Messages build ${{ github.run_number }}
+          body: "Phone: tap OrbitMessages.apk to download it, then open it to install. Updates install over the old version."
+          files: OrbitMessages.apk

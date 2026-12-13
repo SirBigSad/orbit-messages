@@ -1,0 +1,9 @@
+android/app/src/
+android/app/build/
+android/app/libs/
+android/build/
+android/.gradle/
+*.apk
+*.aar
+node_modules/
+tests/shots/
