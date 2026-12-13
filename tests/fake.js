@@ -69,6 +69,8 @@
         }
         case 'login': setTimeout(() => ev('login_ok', {}), 200); setTimeout(() => ev('pair_emoji', { emoji: '🦊', email: 'you@gmail.com' }), 600); return done(id, true, 'ok');
         case 'startChat': return done(id, true, convs[0]);
+        case 'canRetry': return done(id, true, 'yes');
+        case 'retryLink': setTimeout(() => ev('pair_emoji', { emoji: '\uD83E\uDD8A' }), 500); return done(id, true, 'ok');
         default: return done(id, true, 'ok');
       }
     }

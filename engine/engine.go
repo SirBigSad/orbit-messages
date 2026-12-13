@@ -46,6 +46,8 @@ type Engine struct {
 	cli        *libgm.Client
 	pairCli    *libgm.Client
 	pairCancel context.CancelFunc
+	// The last sign-in, kept in memory only, so a failed pairing can be retried without signing in again.
+	lastCookies string
 
 	metaMu  sync.Mutex
 	sims    map[string]*gmproto.SIMCard
@@ -308,6 +310,9 @@ func browserDetails() *gmproto.BrowserDetails {
 // cookiesJSON is {"SID":"…","SAPISID":"…",…}. The pairing emoji arrives as a
 // pair_emoji event; then pair_done or pair_failed.
 func (e *Engine) StartLink(cookiesJSON string) error {
+	e.mu.Lock()
+	e.lastCookies = cookiesJSON
+	e.mu.Unlock()
 	var cookies map[string]string
 	if err := json.Unmarshal([]byte(cookiesJSON), &cookies); err != nil {
 		return fmt.Errorf("couldn't read the sign-in cookies: %w", err)
@@ -401,12 +406,33 @@ func (e *Engine) runLink(cli *libgm.Client, bgCtx context.Context) {
 		e.pairCancel = nil
 	}
 	e.mu.Unlock()
+	e.mu.Lock()
+	e.lastCookies = ""
+	e.mu.Unlock()
 	e.emit("pair_done", map[string]string{"email": email})
 	go func() {
 		if err := e.Start(); err != nil {
 			e.log.Err(err).Msg("Failed to connect after linking")
 		}
 	}()
+}
+
+// CanRetryLink says whether there's a sign-in from this session to retry pairing with.
+func (e *Engine) CanRetryLink() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.lastCookies != ""
+}
+
+// RetryLink asks the phone to pair again using the last sign-in, without signing in again.
+func (e *Engine) RetryLink() error {
+	e.mu.Lock()
+	c := e.lastCookies
+	e.mu.Unlock()
+	if c == "" {
+		return errors.New("sign in again first")
+	}
+	return e.StartLink(c)
 }
 
 // CancelLink stops a sign-in that is waiting on the phone.

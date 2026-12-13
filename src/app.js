@@ -180,7 +180,7 @@
       case 'wrong_emoji': return 'That wasn\'t the matching emoji. Try again and tap the one shown here.';
       case 'cancelled': return 'Pairing was cancelled on the phone.';
       case 'timeout': return 'The phone didn\'t confirm in time. Try again.';
-      case 'attestation': return 'Google asked for an extra security check that this app can\'t do yet.';
+      case 'attestation': return 'Google asked this account for an extra security check that apps like this one can\'t complete right now. Open Google Messages on your phone, wait a while, then tap Try again. You won\'t need to sign in again.';
       case 'signin': return 'Google didn\'t finish signing in. Try again.';
     }
     return 'Couldn\'t link' + (error ? ': ' + error : '.');
@@ -433,6 +433,7 @@
       case 'pair_failed':
         S.pair = { phase: 'failed', reason: d.reason, error: d.error };
         paintConnect();
+        call('canRetry').then((r) => { S.canRetry = r === 'yes'; paintConnect(); }).catch(() => {});
         break;
       case 'phone':
         if (d.battery === 'low') toast('Your phone\'s battery is low');
@@ -1239,13 +1240,16 @@
         '<button class="big ghost" data-act="openGM">' + svg('ext', 18) + 'Open Google Messages</button><button class="big ghost" data-act="cancelLink">Cancel</button>';
     } else {
       h += art(true) + '<h1>Connect to Google Messages</h1><p>Your texts keep going through Google Messages on this phone. This app is the new look on top, with RCS and all.</p>';
-      if (P.phase === 'failed') h += '<div class="err">' + esc(pairReason(P.reason, P.error)) + '</div>';
+      if (P.phase === 'failed') {
+        h += '<div class="err">' + esc(pairReason(P.reason, P.error)) + '</div>';
+        if (S.canRetry) h += '<button class="big" data-act="retryLink">' + svg('retry', 18, 2.4) + 'Try again</button>';
+      }
       if (S.st.state === 'logged_out') h += '<div class="err">Google Messages unlinked this app' + (S.st.detail ? ' (' + esc(S.st.detail) + ')' : '') + '. Link it again below.</div>';
       h += '<ol class="steps">' +
         '<li><span class="n">1</span><span>Google Messages is your default texting app, with RCS chats on</span></li>' +
         '<li><span class="n">2</span><span>In Google Messages: profile picture › <b>Device pairing</b> › use <b>Google account pairing</b> · <a href="#" data-act="openGM">Open it</a></span></li>' +
         '<li><span class="n now">3</span><span style="color:var(--text);font-weight:600">Sign in with the Google account that Messages uses</span></li></ol>' +
-        '<button class="big" data-act="login">Sign in with Google' + svg('arrow', 18, 2.4) + '</button>' +
+        '<button class="big' + (P.phase === 'failed' && S.canRetry ? ' ghost' : '') + '" data-act="login">' + (P.phase === 'failed' && S.canRetry ? 'Sign in again' : 'Sign in with Google' + svg('arrow', 18, 2.4)) + '</button>' +
         '<p class="fine">Then tap the matching emoji on your phone. Keep the phone online: every text goes through it. Opening Messages for Web on a computer will pause this app until you tap "Use here".</p>' +
         (S.showPaste ? '<div class="paste"><p class="fine" style="text-align:left">Advanced: paste Google sign-in cookies for messages.google.com as JSON ({"SID":"…","OSID":"…",…}) or as "name=value; name=value".</p><textarea id="cookies" aria-label="Cookies"></textarea>' +
           '<button class="big ghost" data-act="pasteGo" style="margin-top:10px">Link with these</button></div>' : '<button class="linkbtn fine" data-act="showPaste" style="align-self:center">Trouble signing in?</button>');
@@ -1378,6 +1382,10 @@
     // connect
     login() { S.pair = { phase: 'signin' }; call('login').catch((e) => { S.pair = { phase: 'failed', reason: 'start', error: errMsg(e) }; paintConnect(); }); },
     cancelLink() { call('cancelLink').catch(() => {}); S.pair = { phase: 'idle' }; paintConnect(); },
+    retryLink() {
+      S.pair = { phase: 'waiting' }; paintConnect();
+      call('retryLink').catch((e) => { S.canRetry = false; S.pair = { phase: 'failed', reason: 'start', error: errMsg(e) }; paintConnect(); });
+    },
     openGM() { call('openGoogleMessages').catch((e) => toast(errMsg(e))); },
     showPaste() { S.showPaste = true; paintConnect(); },
     pasteGo() {

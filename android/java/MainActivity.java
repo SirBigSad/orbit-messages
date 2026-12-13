@@ -194,6 +194,8 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
                 return "ok";
             case "linkCookies": e.startLink(a.getString("cookies")); return "ok";
             case "cancelLink": e.cancelLink(); return "ok";
+            case "retryLink": e.retryLink(); return "ok";
+            case "canRetry": return e.canRetryLink() ? "yes" : "no";
             case "unlink":
                 try { e.unlink(); } finally { LinkService.stop(this); }
                 return "ok";
