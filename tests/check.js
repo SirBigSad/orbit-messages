@@ -17,9 +17,14 @@ function t(name, fn) { fn(); n++; }
 // Values from the sandbox are a different realm, so compare plain copies.
 const eq = (a, b, msg) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b, msg);
 
-t('palettes', () => {
-  assert.strictEqual(P.months.length, 12);
-  for (const m of P.months.concat([P.base])) for (const k of ['bg', 'acc', 'on', 'chip', 'chipb', 'dock']) assert.match(m[k], /^#[0-9A-F]{6}$/i, m.key + ' ' + k);
+t('palettes match the launcher', () => {
+  assert.strictEqual(P.THEMES.length, 12);
+  for (const m of P.THEMES) for (const k of ['bg', 'acc', 'acctext', 'on', 'chip', 'chipb', 'dock', 'disc', 'ring', 'dash']) assert.match(m[k], /^#[0-9A-F]{6}$/i, m.key + ' ' + k);
+  for (const m of P.THEMES) assert.ok(P.MOTIFS[m.motif] && P.MOTIFS[m.motif2], m.key + ' motifs');
+  eq(P.themeFor({ auto: true }, new Date(2026, 11, 13)).key, 'Dec');
+  eq(P.themeFor({ auto: false, month: 4 }, new Date(2026, 11, 13)).key, 'Apr');
+  eq(P.pattern(P.THEMES[11], 390).length, 10);
+  eq(P.mixHex('#000000', '#FFFFFF', 0.5), '#808080');
 });
 
 t('times', () => {
@@ -75,18 +80,37 @@ t('contacts and search', () => {
 
 t('wheel', () => {
   const convs = [{ id: 'a', unread: true }, { id: 'b', group: true }, { id: 'c', pinned: true }, { id: 'd' }, { id: 'e' }, { id: 'f' }];
-  eq(C.wheelSet(convs, 'Unread', []).map((c) => c.id), ['a']);
-  eq(C.wheelSet(convs, 'Groups', []).map((c) => c.id), ['b']);
-  assert.strictEqual(C.wheelSet(convs, 'Recent', []).length, 5);
-  eq(C.wheelSet(convs, 'Favorites', ['d', 'zz']).map((c) => c.id), ['d', 'c']);
+  eq(C.wheelSet(convs, 'unread', []).map((c) => c.id), ['a']);
+  eq(C.wheelSet(convs, 'groups', []).map((c) => c.id), ['b']);
+  eq(C.wheelSet(convs, 'recent', []).length, 6);
+  eq(C.wheelSet(convs, 'pinned', ['d', 'zz']).map((c) => c.id), ['d', 'c']);
   const L = C.ringLayout(390, 844, 'right');
   eq(L.hub, { x: 330, y: 784 });
   assert.ok(Math.abs(L.people[4].x - 330) < 0.5 && Math.abs(L.people[4].y - 572) < 0.5);
+  assert.strictEqual(L.r.disc, 258);
   const R = C.ringLayout(390, 844, 'left');
   assert.ok(Math.abs(R.people[0].x - (390 - L.people[0].x)) < 0.5);
   for (const p of L.chips.concat(L.people)) assert.ok(p.x > 0 && p.x < 390 && p.y > 0 && p.y < 844);
   const small = C.ringLayout(360, 740, 'right');
   for (const p of small.chips) assert.ok(p.x > 20, 'chip fits on a narrow phone');
+  // Same spin rules as the launcher: 5 on the arc, fading past the ends.
+  assert.strictEqual(C.slotAngle(0, 0), 186);
+  assert.strictEqual(C.slotAngle(2, 1), 207);
+  assert.strictEqual(C.slotFade(228), 1);
+  assert.strictEqual(C.slotFade(176 - 14), 0);
+  assert.strictEqual(C.maxOffset(3), 0);
+  assert.strictEqual(C.maxOffset(9), 4);
+  const g = C.wheelGeo(390, 844, 'right');
+  assert.strictEqual(g.s, 1);
+  assert.strictEqual(C.wheelGeo(500, 844, 'right').s, 1.1);
+  const lit = C.lightVars(g, 330 - 212, 784);
+  eq(lit['--lx'], '88%');
+});
+
+t('old settings carry over', () => {
+  const m = C.migrate({ group: 'Favorites', favs: ['x'], follow: true, icons: 'weird', haptics: 'loud' });
+  eq([m.group, m.pins, m.icons, m.haptics, m.side, m.theme.auto, m.theme.pattern], ['pinned', ['x'], 'pro', 'light', 'right', true, true]);
+  assert.ok(!('favs' in m) && !('follow' in m));
 });
 
 t('text', () => {

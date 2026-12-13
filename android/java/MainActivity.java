@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -14,6 +15,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.PowerManager;
+import android.os.VibrationAttributes;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
@@ -40,6 +44,8 @@ import java.util.Map;
 /** The app's one screen: a WebView showing the Orbit screens, talking to the engine through "Native". */
 public class MainActivity extends Activity implements OrbitApp.Sink {
     static final String ORIGIN = "https://orbit.messages";
+    /** The same system bar color as the Ticker launcher. */
+    static final int BG = 0xFF0B0E11;
     static final int REQ_LOGIN = 11, REQ_PICK = 12, REQ_CAMERA = 13, REQ_NOTIF = 14;
 
     private WebView web;
@@ -54,8 +60,11 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         app = OrbitApp.get(this);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
         web = new WebView(this);
-        web.setBackgroundColor(0xFF0E0F14);
+        web.setBackgroundColor(BG);
+        web.setVerticalScrollBarEnabled(false);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         setContentView(web);
         WebSettings s = web.getSettings();
@@ -172,13 +181,9 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
             return o.toString();
         }
 
-        @JavascriptInterface public void haptic(String kind) {
-            runOnUiThread(() -> {
-                int c = "long".equals(kind) ? HapticFeedbackConstants.LONG_PRESS
-                        : "confirm".equals(kind) && Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM
-                        : HapticFeedbackConstants.CLOCK_TICK;
-                web.performHapticFeedback(c);
-            });
+        /** Same feel as the Ticker launcher: kind is tick, click or heavy; mode is light or strong. */
+        @JavascriptInterface public void haptic(String kind, String mode) {
+            runOnUiThread(() -> vibrate(kind, mode));
         }
     }
 
@@ -297,6 +302,25 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
                 return "ok";
         }
         throw new Exception("Unknown action " + m);
+    }
+
+    /** "light": the phone's own touch feedback (falls back to a short buzz). "strong": always a firmer buzz. Copied from the launcher. */
+    private void vibrate(String kind, String mode) {
+        boolean strong = "strong".equals(mode);
+        if (!strong && web != null) {
+            int c = "heavy".equals(kind) ? HapticFeedbackConstants.LONG_PRESS
+                : "click".equals(kind) ? HapticFeedbackConstants.VIRTUAL_KEY : HapticFeedbackConstants.KEYBOARD_TAP;
+            if (web.performHapticFeedback(c, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)) return;
+        }
+        try {
+            Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (v == null || !v.hasVibrator()) return;
+            long ms = "heavy".equals(kind) ? (strong ? 60 : 35) : "click".equals(kind) ? (strong ? 40 : 22) : (strong ? 26 : 12);
+            int amp = strong && v.hasAmplitudeControl() ? 255 : VibrationEffect.DEFAULT_AMPLITUDE;
+            VibrationEffect ef = VibrationEffect.createOneShot(ms, amp);
+            if (!strong && Build.VERSION.SDK_INT >= 33) v.vibrate(ef, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH));
+            else v.vibrate(ef);
+        } catch (Exception ignored) { }
     }
 
     private boolean batteryFree() {
