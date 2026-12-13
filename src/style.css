@@ -326,3 +326,8 @@ svg { display: block; }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* On-this-phone mode */
+.route { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 4px 0; font-size: 12.5px; line-height: 1.35; color: var(--soft); }
+.route svg { color: var(--acctext); flex-shrink: 0; }
+.steps .n.done { border-color: var(--acc); background: var(--acc); color: var(--on); }

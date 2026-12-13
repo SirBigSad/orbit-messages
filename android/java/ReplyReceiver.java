@@ -24,8 +24,7 @@ public class ReplyReceiver extends BroadcastReceiver {
             app.io.execute(() -> {
                 boolean ok = false;
                 try {
-                    app.startBlocking();
-                    app.engine.send(conv, text, "");
+                    app.send(conv, text);
                     ok = true;
                 } catch (Exception ignored) {
                 } finally {
@@ -37,8 +36,7 @@ public class ReplyReceiver extends BroadcastReceiver {
             final String msg = intent.getStringExtra("msg");
             app.io.execute(() -> {
                 try {
-                    app.startBlocking();
-                    if (msg != null) app.engine.markRead(conv, msg);
+                    app.markRead(conv, msg);
                 } catch (Exception ignored) {
                 } finally {
                     app.notifier.cancel(conv);

@@ -394,6 +394,7 @@
   // =====================================================================================
   // Loading data
   // =====================================================================================
+  function phone() { return S.st && S.st.mode === 'phone'; }
   function linkedState(s) { return !!s && s.state !== 'unlinked' && s.state !== 'logged_out'; }
 
   function loadConvs(more) {
@@ -460,6 +461,7 @@
         }
         if (!d.fromMe) S.typing.delete(d.conv);
         if (S.thread && S.thread.id === d.conv && !d.fromMe && !d.old && S.visible) markRead();
+        if (S.thread && S.thread.id === d.conv) paintRoute();
         paintSoon();
         break;
       }
@@ -488,6 +490,11 @@
         S.pair = { phase: 'failed', reason: d.reason, error: d.error };
         paintConnect();
         call('canRetry').then((r) => { S.canRetry = r === 'yes'; paintConnect(); }).catch(() => {});
+        break;
+      case 'phone_status':
+        S.phone = d;
+        if (top().name === 'connect') paintConnect();
+        if (S.sheet && S.sheet.type === 'settings') renderSheet();
         break;
       case 'phone': if (d.battery === 'low') toast('Your phone\'s battery is low'); break;
       case 'prefs': S.prefs = d; if (S.sheet) renderSheet(); break;
@@ -571,6 +578,10 @@
   // =====================================================================================
   function statusLabel() {
     const s = S.st.state;
+    if (phone()) {
+      return s === 'needs' ? '<div class="tlabel warn">Notification access is off<button class="act" data-act="phoneSetup">Fix</button></div>'
+        : '<div class="tlabel">On this phone · via Google Messages</div>';
+    }
     if (s === 'connected') return '<div class="tlabel">Linked · ' + esc(S.st.email || 'Google Messages') + '</div>';
     if (s === 'connecting' || s === 'starting') return '<div class="tlabel busy">Connecting…</div>';
     if (s === 'phone_offline') return '<div class="tlabel warn">Phone isn\'t answering</div>';
@@ -812,8 +823,9 @@
       '<div id="replybox"></div><div class="upload" id="upload"></div><div class="qrs" id="qr"></div>' +
       '<div class="inrow" id="inrow" style="flex-direction:' + (left ? 'row-reverse' : 'row') + '"><div class="inwrap">' +
       '<label class="reply"><textarea id="ta" rows="1" placeholder="Message" aria-label="Message"></textarea></label>' +
-      '<div class="attach" style="justify-content:' + (left ? 'flex-end' : 'flex-start') + '">' +
-      atb('gallery', 'gallery', 'Photo or video') + atb('camera', 'camera', 'Camera') + atb('file', 'file', 'File') + '</div></div>' +
+      (phone() ? '<div class="route" id="route" style="justify-content:' + (left ? 'flex-end' : 'flex-start') + '"></div></div>'
+        : '<div class="attach" style="justify-content:' + (left ? 'flex-end' : 'flex-start') + '">' +
+      atb('gallery', 'gallery', 'Photo or video') + atb('camera', 'camera', 'Camera') + atb('file', 'file', 'File') + '</div></div>') +
       '<button class="hub" id="sendb" data-act="send" aria-label="Send">' + svg('send', 28, 2.4) + '</button></div></div></div>';
     const ta = $('ta');
     ta.value = t.draft || '';
@@ -824,6 +836,20 @@
     box.addEventListener('scroll', () => { if (box.scrollTop < 120) loadOlder(); }, { passive: true });
     paintThread(true);
     sendState();
+    paintRoute();
+  }
+  // On-this-phone mode: say how a reply to this chat will leave.
+  function paintRoute() {
+    const t = S.thread;
+    if (!t || !phone()) return;
+    call('route', { conv: t.id }).then((r) => {
+      const el = $('route');
+      if (!el || S.thread !== t) return;
+      t.route = r;
+      el.innerHTML = r === 'gm' ? svg('check', 14, 2.6) + '<span>Replies go through Google Messages</span>'
+        : r === 'sms' ? '<span>No fresh alert from this chat, so a reply goes as a plain text (SMS)</span>'
+          : '<span>Nothing to reply through yet.</span><button class="linkbtn" data-act="openGM">Open Google Messages</button>';
+    }).catch(() => {});
   }
   function autosize(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(106, ta.scrollHeight) + 'px'; }
   function sendState() { const ta = $('ta'); const b = $('sendb'); if (ta && b) b.disabled = !ta.value.trim(); }
@@ -992,7 +1018,7 @@
       if (!c.readOnly) list.push(P('reply', 'Reply', 'reply'));
       if (m.text) list.push(P('copy', 'Copy', 'copy'), P('forward', 'Forward', 'fwd'));
       if (m.media && m.media.length) list.push(P('save', 'Save', 'save'));
-      list.push(P('delete', 'Delete', 'trash', 'danger'));
+      if (!phone()) list.push(P('delete', 'Delete', 'trash', 'danger'));
       return list;
     }
     const c = S.convs.get(id) || (S.archive || []).find((x) => x.id === id);
@@ -1034,9 +1060,9 @@
       card = '<div class="phead">' + held + '<div><div class="pname">' + esc(who) + '</div><div class="psub">' + esc(clock(m.ts)) + ' · ' + (m.sms ? 'SMS' : 'RCS') +
         (m.fromMe && m.status ? ' · <b>' + esc(statusText(m).replace(' · Tap to retry', '')) + '</b>' : '') + '</div></div></div>' +
         (m.text || (m.media && m.media.length) ? '<div class="pnote">' + esc(m.text || mediaWord(m.media[0].mime)) + '</div>' : '') +
-        '<span class="slab">QUICK REACT</span><div class="emojis" role="toolbar" aria-label="Reactions">' +
+        (phone() ? '' : '<span class="slab">QUICK REACT</span><div class="emojis" role="toolbar" aria-label="Reactions">' +
         all.map((e) => '<button class="emo' + (mine.has(e) ? ' mine' : '') + '" data-act="react" data-id="' + esc(m.id) + '" data-emoji="' + e + '" aria-pressed="' + mine.has(e) + '">' + e + '</button>').join('') +
-        (S.moreEmoji ? '' : '<button class="emo" data-act="moreEmoji" data-id="' + esc(m.id) + '" aria-label="More reactions" style="font-size:20px;color:var(--soft)">+</button>') + '</div>';
+        (S.moreEmoji ? '' : '<button class="emo" data-act="moreEmoji" data-id="' + esc(m.id) + '" aria-label="More reactions" style="font-size:20px;color:var(--soft)">+</button>') + '</div>');
     } else {
       const c = S.convs.get(id) || (S.archive || []).find((q) => q.id === id);
       const o = others(c);
@@ -1355,10 +1381,14 @@
       const st = S.st.state;
       const words = { connected: 'Linked to Google Messages', connecting: 'Connecting…', starting: 'Connecting…', phone_offline: 'Phone isn\'t answering', other_session: 'Messages for Web is open elsewhere', error: 'Can\'t reach Google Messages', stopped: 'Paused' }[st] || 'Not linked';
       const t = theme();
-      h += '<h3 class="stitle">Settings</h3>' +
+      h += '<h3 class="stitle">Settings</h3>' + (phone()
+        ? '<div class="bcard"><div class="bhead"><span class="bico' + (st === 'connected' ? ' ok' : ' bad') + '">' + svg(st === 'connected' ? 'check' : 'phonedev', 18, 2.2) + '</span>' +
+          '<span class="stack"><span class="bt">' + (st === 'connected' ? 'Running on this phone' : 'Notification access is off') + '</span><span class="ssub">Through Google Messages\' alerts. No sign-in.</span></span></div>' +
+          '<div class="bbtns"><button class="bb' + (st === 'connected' ? '' : ' solid') + '" data-act="phoneSetup">Check setup</button><button class="bb warn" data-act="unlink">Turn off</button></div></div>'
+        : '') + (phone() ? '<div hidden>' : '') +
         '<div class="bcard"><div class="bhead"><span class="bico' + (st === 'connected' ? ' ok' : st === 'error' ? ' bad' : '') + '">' + svg(st === 'connected' ? 'check' : 'phonedev', 18, 2.2) + '</span>' +
         '<span class="stack"><span class="bt">' + esc(words) + '</span><span class="ssub">' + (S.st.email ? esc(S.st.email) + ' · ' : '') + 'Google account pairing' + (S.st.detail && st !== 'connected' ? ' · ' + esc(S.st.detail) : '') + '</span></span></div>' +
-        '<div class="bbtns"><button class="bb" data-act="reconnect">Reconnect</button>' + (st === 'other_session' ? '<button class="bb solid" data-act="useHere">Use here</button>' : '') + '<button class="bb warn" data-act="unlink">Unlink</button></div></div>' +
+        '<div class="bbtns"><button class="bb" data-act="reconnect">Reconnect</button>' + (st === 'other_session' ? '<button class="bb solid" data-act="useHere">Use here</button>' : '') + '<button class="bb warn" data-act="unlink">Unlink</button></div></div>' + (phone() ? '</div>' : '') +
         '<div class="slabel">LOOK</div>' +
         '<button class="srow" data-act="colors"><span class="stack"><span>Colors</span><span class="ssub">' + (store.theme.auto ? 'Changes with the month · ' : 'Kept · ') + esc(t.month + ', ' + t.name) + '</span></span><span class="sub">' + svg('palette', 18) + '</span></button>' +
         '<div class="srow static col"><span class="stack"><span>Chat icons</span><span class="ssub">Glow Pro, like your launcher\'s app icons, or each person\'s color</span></span>' + seg('icons', [['pro', 'Glow Pro'], ['color', 'Colors']], store.icons) + '</div>' +
@@ -1373,9 +1403,10 @@
         sw('p-notify', 'New message alerts', p.notify !== false) +
         sw('p-notifReply', 'Reply from the notification', p.notifReply !== false) +
         sw('p-hideText', 'Hide text on the lock screen', !!p.hideText) +
-        '<button class="srow" data-act="gmNotif"><span class="stack"><span>Silence Google Messages\' alerts</span><span class="ssub">So each text doesn\'t alert twice. Texts still arrive.</span></span><span class="sub">' + svg('chevron', 18) + '</span></button>' +
+        '<button class="srow" data-act="gmNotif"><span class="stack"><span>Silence Google Messages\' alerts</span><span class="ssub">' + (phone() ? 'Set them to Silent, not off. Orbit reads your texts from them.' : 'So each text doesn\'t alert twice. Texts still arrive.') + '</span></span><span class="sub">' + svg('chevron', 18) + '</span></button>' +
+        (phone() ? sw('p-hideGoogle', 'Clear Google Messages\' alerts for me', !!p.hideGoogle, 'Tidier, but replies may fall back to plain SMS more often') : '') +
         '<div class="slabel">CONNECTION</div>' +
-        sw('p-keepAlive', 'Keep the link running', p.keepAlive !== false, 'Stays connected in the background so alerts arrive') +
+        (phone() ? '' : sw('p-keepAlive', 'Keep the link running', p.keepAlive !== false, 'Stays connected in the background so alerts arrive')) +
         (p.batteryFree === false ? '<button class="srow" data-act="battery"><span class="stack"><span>Let it run in the background</span><span class="ssub">Stops Android from pausing it to save battery</span></span><span class="sub go">Fix</span></button>' : '') +
         '<div class="slabel">HELP</div>' +
         '<button class="srow" data-act="copyLog"><span class="stack"><span>Copy the troubleshooting log</span><span class="ssub">Paste it to whoever is helping you</span></span><span class="sub">' + svg('copy', 18) + '</span></button>' +
@@ -1412,6 +1443,21 @@
         '<div class="emoji-big" aria-label="Emoji to tap">' + esc(P.emoji) + '</div>' +
         '<p class="ctext">If you don\'t see them, open Google Messages and look for the "Pair device" prompt.</p>' +
         '<button class="big ghost" data-act="openGM">' + svg('ext', 18) + 'Open Google Messages</button><button class="big ghost" data-act="cancelLink">Cancel</button>';
+    } else if (P.phase === 'phone') {
+      const ps = S.phone || {};
+      const row = (ok, title, sub, act, word) => '<li><span class="n' + (ok ? ' done' : ' now') + '">' + (ok ? svg('check', 14, 3) : '!') + '</span><span style="flex:1"><b style="color:var(--text)">' + title + '</b><br>' + sub + '</span>' +
+        (ok ? '' : '<button class="bb solid" style="flex:none;padding:0 14px;height:38px" data-act="' + act + '">' + word + '</button>') + '</li>';
+      h += '<h1 class="ctitle" style="margin-top:20px">Set up on this phone</h1><p class="ctext">No sign-in. Orbit reads new texts from Google Messages\' alerts on this phone and replies through them, so RCS chats stay RCS.</p>' +
+        (ps.gm === false ? '<div class="err">Google Messages isn\'t installed on this phone. Orbit needs it.</div>' : '') +
+        '<div class="card"><ol class="steps">' +
+        row(!!ps.listener, 'Notification access', 'Lets Orbit see new texts and reply to them', 'grantListener', 'Turn on') +
+        row(!!ps.sms && !!ps.contacts && !!ps.send, 'Texts and contacts', 'For your older SMS, people\'s names and plain-text replies', 'grantPerms', 'Allow') +
+        '</ol></div>' +
+        '<p class="fine" style="text-align:left">If Android says <b>Restricted setting</b> or the switch is greyed out: open App info, tap the three dots in the top corner, choose <b>Allow restricted settings</b>, then come back and try again.</p>' +
+        '<button class="big ghost" data-act="appInfo">' + svg('ext', 18) + 'Open App info</button>' +
+        '<button class="big" data-act="usePhone"' + (ps.listener ? '' : ' disabled style="opacity:.45"') + '>Start' + svg('arrow', 18, 2.4) + '</button>' +
+        '<p class="fine">Keep Google Messages as your texting app and leave its notifications on. You can set them to Silent.</p>' +
+        '<button class="big ghost" data-act="phoneBack">Back</button>';
     } else {
       h += art(true) + '<h1 class="ctitle">Connect to Google Messages</h1><p class="ctext">Your texts keep going through Google Messages on this phone. This app is the new look on top, with RCS and all.</p>';
       if (P.phase === 'failed') {
@@ -1419,11 +1465,14 @@
         if (S.canRetry) h += '<button class="big" data-act="retryLink">' + svg('retry', 18, 2.4) + 'Try again</button>';
       }
       if (S.st.state === 'logged_out') h += '<div class="err">Google Messages unlinked this app. Link it again below.</div>';
-      h += '<div class="card"><ol class="steps">' +
+      h += '<button class="big" data-act="phoneSetup">Set up on this phone' + svg('arrow', 18, 2.4) + '</button>' +
+        '<p class="fine">No sign-in needed. Works through Google Messages\' alerts.</p>' +
+        '<div class="slab" style="margin-top:6px">OR PAIR WITH YOUR GOOGLE ACCOUNT</div>' +
+        '<div class="card"><ol class="steps">' +
         '<li><span class="n">1</span><span>Google Messages is your default texting app, with RCS chats on</span></li>' +
         '<li><span class="n">2</span><span>In Google Messages: profile picture › <b>Device pairing</b> › use <b>Google account pairing</b> · <a href="#" data-act="openGM">Open it</a></span></li>' +
         '<li><span class="n now">3</span><span style="color:var(--text);font-weight:600">Sign in with the Google account that Messages uses</span></li></ol></div>' +
-        '<button class="big' + (P.phase === 'failed' && S.canRetry ? ' ghost' : '') + '" data-act="login">' + (P.phase === 'failed' && S.canRetry ? 'Sign in again' : 'Sign in with Google' + svg('arrow', 18, 2.4)) + '</button>' +
+        '<button class="big ghost" data-act="login">' + (P.phase === 'failed' && S.canRetry ? 'Sign in again' : 'Sign in with Google' + svg('arrow', 18, 2.4)) + '</button>' +
         '<p class="fine">Then tap the matching emoji on your phone. Keep the phone online: every text goes through it. Opening Messages for Web on a computer pauses this app until you tap "Use here".</p>' +
         (S.showPaste ? '<div class="paste"><p class="fine" style="text-align:left">Advanced: paste Google sign-in cookies for messages.google.com as JSON ({"SID":"…","OSID":"…",…}) or as "name=value; name=value".</p><textarea id="cookies" aria-label="Cookies"></textarea>' +
           '<button class="big ghost" data-act="pasteGo" style="margin-top:10px">Link with these</button></div>' : '<button class="linkbtn fine" data-act="showPaste" style="align-self:center">Trouble signing in?</button>');
@@ -1561,7 +1610,7 @@
     clearMedia() { call('clearMedia').then(() => toast('Cleared')).catch((e) => toast(errMsg(e))); },
     source() { call('open', { url: 'https://github.com/SirBigSad/orbit-messages' }).catch(() => {}); },
     unlink() {
-      confirmSheet('Unlink from Google Messages?', 'This app stops getting your texts until you link it again. Nothing is deleted from your phone.', 'Unlink', () => {
+      confirmSheet(phone() ? 'Turn off Orbit on this phone?' : 'Unlink from Google Messages?', phone() ? 'Orbit stops showing your texts until you set it up again. Nothing is deleted, and Google Messages keeps working.' : 'This app stops getting your texts until you link it again. Nothing is deleted from your phone.', phone() ? 'Turn off' : 'Unlink', () => {
         call('unlink').catch(() => {}).finally(() => {
           S.convs.clear(); S.threads.clear(); store.convs = []; store.contacts = null; S.contacts = null; save();
           S.st = { state: 'unlinked', linked: false }; S.pair = { phase: 'idle' }; S.stack = [{ name: 'connect' }]; mount();
@@ -1569,6 +1618,34 @@
       });
     },
     // connect
+    phoneSetup() {
+      closeSheet();
+      S.pair = { phase: 'phone' };
+      if (top().name !== 'connect') S.stack.push({ name: 'connect' });
+      mount();
+      callJSON('phoneStatus').then((r) => { S.phone = r; paintConnect(); }).catch(() => {});
+    },
+    phoneBack() {
+      S.pair = { phase: 'idle' };
+      if (S.st.linked && S.stack.length > 1) goBack(); else paintConnect();
+    },
+    grantListener() { call('grantListener').catch((e) => toast(errMsg(e))); },
+    grantPerms() { call('grantPerms').catch((e) => toast(errMsg(e))); },
+    appInfo() { call('appInfo').catch((e) => toast(errMsg(e))); },
+    usePhone() {
+      if (!(S.phone && S.phone.listener)) { toast('Turn on notification access first'); return; }
+      call('usePhone').then((r) => {
+        S.pair = { phase: 'idle' };
+        S.convs.clear(); S.threads.clear(); S.loaded = false;
+        S.st = Object.assign(JSON.parse(r), { linked: true });
+        lastState = S.st.state;
+        S.stack = [{ name: 'home' }];
+        mount();
+        loadConvs();
+        toast('Orbit is running on this phone');
+        buzz('heavy');
+      }).catch((e) => toast(errMsg(e)));
+    },
     login() { S.pair = { phase: 'signin' }; call('login').catch((e) => { S.pair = { phase: 'failed', reason: 'start', error: errMsg(e) }; paintConnect(); }); },
     cancelLink() { call('cancelLink').catch(() => {}); S.pair = { phase: 'idle' }; paintConnect(); },
     retryLink() {
@@ -1585,9 +1662,9 @@
     }
   };
   // Settings switches for the Android side.
-  ['notify', 'notifReply', 'hideText', 'keepAlive'].forEach((k) => {
+  ['notify', 'notifReply', 'hideText', 'hideGoogle', 'keepAlive'].forEach((k) => {
     A['p-' + k] = () => {
-      const now = k === 'hideText' ? !S.prefs[k] : S.prefs[k] === false;
+      const now = k === 'hideText' || k === 'hideGoogle' ? !S.prefs[k] : S.prefs[k] === false;
       S.prefs[k] = now;
       buzz('tick');
       renderSheet();

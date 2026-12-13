@@ -45,7 +45,9 @@
     ]
   };
   const linked = !/unlinked/.test(location.hash);
-  let state = { state: linked ? 'connected' : 'unlinked', detail: '', email: 'you@gmail.com', linked: linked };
+  const phoneMode = /phone/.test(location.hash);
+  let state = { state: linked ? 'connected' : 'unlinked', detail: '', email: phoneMode ? '' : 'you@gmail.com', linked: linked };
+  if (phoneMode) state.mode = 'phone';
   const ev = (k, d) => setTimeout(() => window.App && App.event(k, JSON.stringify(d)), 0);
   const done = (id, ok, r) => setTimeout(() => window.App && App.done(id, ok, typeof r === 'string' ? r : JSON.stringify(r)), 60);
   window.__fake = { ev: ev, msgs: msgs, convs: convs };
@@ -69,6 +71,9 @@
         }
         case 'login': setTimeout(() => ev('login_ok', {}), 200); setTimeout(() => ev('pair_emoji', { emoji: '🦊', email: 'you@gmail.com' }), 600); return done(id, true, 'ok');
         case 'startChat': return done(id, true, convs[0]);
+        case 'phoneStatus': return done(id, true, { listener: /ready/.test(location.hash), sms: true, send: true, contacts: true, gm: true });
+        case 'usePhone': state = { state: 'connected', detail: '', email: '', linked: true, mode: 'phone' }; return done(id, true, state);
+        case 'route': return done(id, true, a.conv === 'c1' ? 'gm' : a.conv === 'c5' ? 'sms' : '');
         case 'canRetry': return done(id, true, 'yes');
         case 'retryLink': setTimeout(() => ev('pair_emoji', { emoji: '\uD83E\uDD8A' }), 500); return done(id, true, 'ok');
         default: return done(id, true, 'ok');

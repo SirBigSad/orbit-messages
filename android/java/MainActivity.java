@@ -46,7 +46,8 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
     static final String ORIGIN = "https://orbit.messages";
     /** The same system bar color as the Ticker launcher. */
     static final int BG = 0xFF0B0E11;
-    static final int REQ_LOGIN = 11, REQ_PICK = 12, REQ_CAMERA = 13, REQ_NOTIF = 14;
+    static final int REQ_LOGIN = 11, REQ_PICK = 12, REQ_CAMERA = 13, REQ_NOTIF = 14, REQ_PHONE = 15;
+    private static final String PASS = new String("pass");
 
     private WebView web;
     private OrbitApp app;
@@ -95,7 +96,7 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
         web.loadUrl(ORIGIN + "/index.html");
         app.sink = this;
         app.ensureStarted();
-        if (OrbitApp.keepAlive(this) && app.engine.hasSession()) LinkService.start(this);
+        if (!app.local.active() && OrbitApp.keepAlive(this) && app.engine.hasSession()) LinkService.start(this);
     }
 
     // ---------- files for the WebView ----------
@@ -108,9 +109,8 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
             if (path.equals("/media")) {
                 String id = u.getQueryParameter("id"), key = u.getQueryParameter("key");
                 String mime = u.getQueryParameter("mime");
-                byte[] data = app.engine.media(id, key);
-                WebResourceResponse res = new WebResourceResponse(mime == null ? "application/octet-stream" : mime, null,
-                        new ByteArrayInputStream(data));
+                InputStream body = id != null && id.startsWith("part:") ? app.local.media(id) : new ByteArrayInputStream(app.engine.media(id, key));
+                WebResourceResponse res = new WebResourceResponse(mime == null ? "application/octet-stream" : mime, null, body);
                 Map<String, String> hd = new HashMap<>();
                 hd.put("Cache-Control", "max-age=86400");
                 hd.put("Access-Control-Allow-Origin", ORIGIN);
@@ -165,7 +165,7 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
             });
         }
 
-        @JavascriptInterface public String stateNow() { return app.engine.state(); }
+        @JavascriptInterface public String stateNow() { return app.local.active() ? app.local.state() : app.engine.state(); }
 
         @JavascriptInterface public String prefs() {
             JSONObject o = new JSONObject();
@@ -174,6 +174,7 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
                 o.put("notify", OrbitApp.prefs(MainActivity.this).getBoolean("notify", true));
                 o.put("notifReply", OrbitApp.prefs(MainActivity.this).getBoolean("notifReply", true));
                 o.put("hideText", OrbitApp.prefs(MainActivity.this).getBoolean("hideText", false));
+                o.put("hideGoogle", OrbitApp.prefs(MainActivity.this).getBoolean("hideGoogle", false));
                 o.put("batteryFree", batteryFree());
                 o.put("notifAllowed", notifAllowed());
                 o.put("sdk", Build.VERSION.SDK_INT);
@@ -187,7 +188,64 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
         }
     }
 
+    /** Actions that work the same in both modes, for setting up "on this phone". */
+    private String runSetup(String m, JSONObject a) throws Exception {
+        switch (m) {
+            case "phoneStatus": return app.local.status();
+            case "usePhone":
+                LinkService.stop(this);
+                app.local.enable();
+                return app.local.state();
+            case "grantListener":
+                runOnUiThread(() -> {
+                    try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
+                    catch (Exception ex) { try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Exception ignored) { } }
+                });
+                return "ok";
+            case "grantPerms":
+                runOnUiThread(() -> requestPermissions(Build.VERSION.SDK_INT >= 33
+                        ? new String[]{Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS, Manifest.permission.POST_NOTIFICATIONS}
+                        : new String[]{Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS}, REQ_PHONE));
+                return "ok";
+            case "appInfo":
+                runOnUiThread(() -> {
+                    try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) { }
+                });
+                return "ok";
+        }
+        return PASS;
+    }
+
+    /** The same actions the screens always use, answered from this phone instead of a Google link. */
+    private String runLocal(String m, JSONObject a) throws Exception {
+        LocalEngine l = app.local;
+        switch (m) {
+            case "state": case "start": case "reconnect": l.start(); return l.state();
+            case "useHere": case "typing": case "clearMedia": case "cancelLink": return "ok";
+            case "unlink": l.disable(); return "ok";
+            case "convs": return l.conversations(a.optString("folder", "inbox"), a.optInt("count", 60), a.optString("cursor", ""));
+            case "conv": return l.conversation(a.getString("id"));
+            case "msgs": return l.messages(a.getString("conv"), a.optInt("count", 40), a.optString("cursor", ""));
+            case "send": return l.send(a.getString("conv"), a.getString("text"));
+            case "route": return l.route(a.getString("conv"));
+            case "read": l.seen(a.getString("conv"), false); app.notifier.cancel(a.getString("conv")); return "ok";
+            case "contacts": return l.contacts();
+            case "startChat": return l.startChat(a.getJSONArray("numbers").toString());
+            case "log": return l.logTail();
+            case "react": throw new Exception("Reactions need Google pairing. Use Google Messages for this one.");
+            case "delete": throw new Exception("Delete it in Google Messages");
+            case "pick": throw new Exception("Photos can't be sent from here yet. Use Google Messages for this one.");
+        }
+        return PASS;
+    }
+
     private String run(String id, String m, JSONObject a) throws Exception {
+        String setup = runSetup(m, a);
+        if (setup != PASS) return setup;
+        if (app.local.active()) {
+            String r = runLocal(m, a);
+            if (r != PASS) return r;
+        }
         gm.Engine e = app.engine;
         switch (m) {
             case "state": return e.state();
@@ -388,7 +446,18 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
 
     private String saveMedia(JSONObject a) throws Exception {
         if (Build.VERSION.SDK_INT < 29) throw new Exception("Saving needs Android 10 or newer");
-        byte[] data = app.engine.media(a.getString("id"), a.getString("key"));
+        byte[] data;
+        if (a.getString("id").startsWith("part:")) {
+            try (InputStream in = app.local.media(a.getString("id"))) {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                data = bo.toByteArray();
+            }
+        } else {
+            data = app.engine.media(a.getString("id"), a.getString("key"));
+        }
         String mime = a.optString("mime", "application/octet-stream");
         String name = a.optString("name", "");
         if (name.isEmpty()) {
@@ -447,6 +516,10 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
 
     @Override public void onRequestPermissionsResult(int req, String[] perms, int[] results) {
         onEngineEvent("prefs", new Bridge().prefs());
+        if (req == REQ_PHONE) {
+            app.local.start();
+            onEngineEvent("phone_status", app.local.status());
+        }
     }
 
     // ---------- opening from a notification or a share ----------
@@ -478,7 +551,11 @@ public class MainActivity extends Activity implements OrbitApp.Sink {
         app.notifier.visible = true;
         app.sink = this;
         app.ensureStarted();
-        if (ready) js("window.App&&App.resumed()");
+        if (app.local.active()) app.local.changed();
+        if (ready) {
+            onEngineEvent("phone_status", app.local.status());
+            js("window.App&&App.resumed()");
+        }
     }
 
     @Override protected void onPause() {

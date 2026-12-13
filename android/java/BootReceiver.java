@@ -8,6 +8,6 @@ import android.content.Intent;
 public class BootReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
         OrbitApp app = OrbitApp.get(c);
-        if (OrbitApp.keepAlive(c) && app.engine.hasSession()) LinkService.start(c);
+        if (!app.local.active() && OrbitApp.keepAlive(c) && app.engine.hasSession()) LinkService.start(c);
     }
 }

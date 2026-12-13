@@ -16,6 +16,7 @@ public class OrbitApp extends Application implements gm.Listener {
 
     static OrbitApp self;
     gm.Engine engine;
+    LocalEngine local;
     Notifier notifier;
     final ExecutorService io = Executors.newFixedThreadPool(4);
     final Handler main = new Handler(Looper.getMainLooper());
@@ -27,7 +28,9 @@ public class OrbitApp extends Application implements gm.Listener {
         self = this;
         engine = gm.Gm.newEngine(new File(getFilesDir(), "engine").getAbsolutePath(), this);
         notifier = new Notifier(this);
-        if (keepAlive(this) && engine.hasSession()) LinkService.start(this);
+        local = new LocalEngine(this);
+        if (local.active()) local.start();
+        if (!"phone".equals(prefs(this).getString("mode", "")) && keepAlive(this) && engine.hasSession()) LinkService.start(this);
     }
 
     static OrbitApp get(Context c) { return (OrbitApp) c.getApplicationContext(); }
@@ -46,9 +49,20 @@ public class OrbitApp extends Application implements gm.Listener {
         if (s != null) s.onEngineEvent(kind, data);
     }
 
+    /** Sends a text whichever way the app is connected. */
+    void send(String conv, String text) throws Exception {
+        if (local.active()) local.send(conv, text);
+        else { startBlocking(); engine.send(conv, text, ""); }
+    }
+
+    void markRead(String conv, String msg) throws Exception {
+        if (local.active()) local.seen(conv, false);
+        else { startBlocking(); if (msg != null) engine.markRead(conv, msg); }
+    }
+
     /** Connects if there's a saved link and we're not connected yet. Safe to call often. */
     void ensureStarted() {
-        if (starting || !engine.hasSession()) return;
+        if (starting || local.active() || !engine.hasSession()) return;
         starting = true;
         io.execute(() -> {
             try { engine.start(); } catch (Exception ignored) { } finally { starting = false; }
